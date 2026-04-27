@@ -42,7 +42,7 @@ export default function RootLayout({
         <DataProvider>
           <div className="flex min-h-screen">
             <SidebarNav />
-            <main className="ml-64 flex-1 p-8">
+            <main className="flex-1 p-4 pt-18 md:ml-64 md:p-8 md:pt-8">
               {children}
             </main>
           </div>

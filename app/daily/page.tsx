@@ -232,8 +232,8 @@ export default function DailyEntryPage() {
         <>
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center justify-between">
-                <span>
+              <CardTitle className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-base sm:text-lg">
                   Tâches de {selectedWorker?.name} -{" "}
                   {format(selectedDate, "d MMMM yyyy", { locale: fr })}
                 </span>
@@ -244,7 +244,7 @@ export default function DailyEntryPage() {
                       Enregistré
                     </span>
                   )}
-                  <Button onClick={handleSave} disabled={isSaving}>
+                  <Button onClick={handleSave} disabled={isSaving} className="w-full sm:w-auto">
                     <Save className="mr-2 h-4 w-4" />
                     {isSaving ? "Enregistrement..." : "Enregistrer"}
                   </Button>

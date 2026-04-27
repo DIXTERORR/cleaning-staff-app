@@ -89,8 +89,8 @@ export function Filters({ workers, filters, onFiltersChange }: FiltersProps) {
   const hasDateRange = filters.startDate || filters.endDate
 
   return (
-    <div className="space-y-4 rounded-lg border border-border bg-card p-4">
-      <div className="flex flex-wrap items-end gap-4">
+    <div className="space-y-4 rounded-lg border border-border bg-card p-3 sm:p-4">
+      <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end sm:gap-4">
         {/* Month Filter */}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="month-filter" className="text-sm text-muted-foreground">
