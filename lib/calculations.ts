@@ -21,15 +21,17 @@ export function calculateTaskTotal(
 }
 
 /**
- * Calculate daily total for a worker
+ * Calculate daily total for a worker using new entries format
  */
 export function calculateDailyTotal(
   task: DailyTask,
   services: Service[]
 ): number {
-  return task.services.reduce((sum, entry) => {
-    return sum + calculateTaskTotal(entry.serviceId, entry.quantity, services, entry.customPrice)
-  }, 0)
+  let total = 0
+  for (const [serviceId, entry] of Object.entries(task.entries)) {
+    total += calculateTaskTotal(serviceId, entry.quantity, services, entry.customPrice)
+  }
+  return total
 }
 
 /**
@@ -58,12 +60,12 @@ export function calculateWorkerMonthlySummary(
     })
   })
 
-  // Aggregate task data
+  // Aggregate task data using new entries format
   workerTasks.forEach((task) => {
-    task.services.forEach((entry) => {
-      const existing = serviceAggregates.get(entry.serviceId)
+    for (const [serviceId, entry] of Object.entries(task.entries)) {
+      const existing = serviceAggregates.get(serviceId)
       if (existing) {
-        const service = services.find((s) => s.id === entry.serviceId)
+        const service = services.find((s) => s.id === serviceId)
         const price = service?.isAutre && entry.customPrice !== undefined
           ? entry.customPrice
           : service?.defaultPrice || 0
@@ -77,7 +79,7 @@ export function calculateWorkerMonthlySummary(
           existing.customPriceCount += 1
         }
       }
-    })
+    }
   })
 
   // Build summary

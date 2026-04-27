@@ -28,51 +28,60 @@ import { cn } from "@/lib/utils"
 import type { TaskEntry } from "@/lib/types"
 
 export default function DailyEntryPage() {
-  const { workers, services, getDailyTask, saveDailyTask } = useData()
+  const { workers, services, saveDailyTask, fetchTaskForDateAndWorker } = useData()
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>("")
-  const [entries, setEntries] = useState<Map<string, TaskEntry>>(new Map())
+  const [entries, setEntries] = useState<Record<string, TaskEntry>>({})
   const [isSaving, setIsSaving] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle")
 
   // Load existing task data when date or worker changes
   useEffect(() => {
     if (!selectedWorkerId || !selectedDate) {
-      setEntries(new Map())
+      setEntries({})
       return
     }
 
-    const dateStr = format(selectedDate, "yyyy-MM-dd")
-    const existingTask = getDailyTask(dateStr, selectedWorkerId)
-
-    const newEntries = new Map<string, TaskEntry>()
-    
-    // Initialize all services with 0 quantity
-    services.forEach((service) => {
-      newEntries.set(service.id, {
-        serviceId: service.id,
-        quantity: 0,
-        customPrice: service.isAutre ? 0 : undefined,
+    const loadTask = async () => {
+      setIsLoading(true)
+      const dateStr = format(selectedDate, "yyyy-MM-dd")
+      
+      // Initialize all services with 0 quantity
+      const initialEntries: Record<string, TaskEntry> = {}
+      services.forEach((service) => {
+        initialEntries[service.id] = {
+          quantity: 0,
+          customPrice: service.isAutre ? 0 : undefined,
+        }
       })
-    })
 
-    // Override with existing data if available
-    if (existingTask) {
-      existingTask.services.forEach((entry) => {
-        newEntries.set(entry.serviceId, entry)
-      })
+      // Try to fetch existing task from database
+      const existingTask = await fetchTaskForDateAndWorker(dateStr, selectedWorkerId)
+      
+      if (existingTask && existingTask.entries) {
+        // Override with existing data
+        Object.entries(existingTask.entries).forEach(([serviceId, entry]) => {
+          if (initialEntries[serviceId]) {
+            initialEntries[serviceId] = entry
+          }
+        })
+      }
+
+      setEntries(initialEntries)
+      setSaveStatus("idle")
+      setIsLoading(false)
     }
 
-    setEntries(newEntries)
-    setSaveStatus("idle")
-  }, [selectedWorkerId, selectedDate, getDailyTask, services])
+    loadTask()
+  }, [selectedWorkerId, selectedDate, services, fetchTaskForDateAndWorker])
 
   // Calculate daily total
   const dailyTotal = useMemo(() => {
     let total = 0
-    entries.forEach((entry) => {
+    Object.entries(entries).forEach(([serviceId, entry]) => {
       total += calculateTaskTotal(
-        entry.serviceId,
+        serviceId,
         entry.quantity,
         services,
         entry.customPrice
@@ -82,51 +91,52 @@ export default function DailyEntryPage() {
   }, [entries, services])
 
   const updateQuantity = (serviceId: string, quantity: number) => {
-    setEntries((prev) => {
-      const newEntries = new Map(prev)
-      const existing = newEntries.get(serviceId) || {
-        serviceId,
-        quantity: 0,
-      }
-      newEntries.set(serviceId, { ...existing, quantity: Math.max(0, quantity) })
-      return newEntries
-    })
+    setEntries((prev) => ({
+      ...prev,
+      [serviceId]: {
+        ...prev[serviceId],
+        quantity: Math.max(0, quantity),
+      },
+    }))
     setSaveStatus("idle")
   }
 
   const updateCustomPrice = (serviceId: string, customPrice: number) => {
-    setEntries((prev) => {
-      const newEntries = new Map(prev)
-      const existing = newEntries.get(serviceId) || {
-        serviceId,
-        quantity: 0,
-      }
-      newEntries.set(serviceId, { ...existing, customPrice: Math.max(0, customPrice) })
-      return newEntries
-    })
+    setEntries((prev) => ({
+      ...prev,
+      [serviceId]: {
+        ...prev[serviceId],
+        customPrice: Math.max(0, customPrice),
+      },
+    }))
     setSaveStatus("idle")
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!selectedWorkerId || !selectedDate) return
 
     setIsSaving(true)
     
     // Filter entries with quantity > 0
-    const taskEntries = Array.from(entries.values()).filter(
-      (entry) => entry.quantity > 0
-    )
-
-    saveDailyTask({
-      date: format(selectedDate, "yyyy-MM-dd"),
-      workerId: selectedWorkerId,
-      services: taskEntries,
+    const filteredEntries: Record<string, TaskEntry> = {}
+    Object.entries(entries).forEach(([serviceId, entry]) => {
+      if (entry.quantity > 0) {
+        filteredEntries[serviceId] = entry
+      }
     })
 
-    setTimeout(() => {
-      setIsSaving(false)
+    try {
+      await saveDailyTask({
+        date: format(selectedDate, "yyyy-MM-dd"),
+        workerId: selectedWorkerId,
+        entries: filteredEntries,
+      })
       setSaveStatus("saved")
-    }, 300)
+    } catch {
+      setSaveStatus("error")
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const selectedWorker = workers.find((w) => w.id === selectedWorkerId)
@@ -212,6 +222,12 @@ export default function DailyEntryPage() {
             </p>
           </CardContent>
         </Card>
+      ) : isLoading ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <div className="text-muted-foreground">Chargement...</div>
+          </CardContent>
+        </Card>
       ) : (
         <>
           <Card>
@@ -238,14 +254,14 @@ export default function DailyEntryPage() {
             <CardContent>
               <div className="space-y-4">
                 {services.map((service) => {
-                  const entry = entries.get(service.id)
-                  const quantity = entry?.quantity || 0
-                  const customPrice = entry?.customPrice || 0
+                  const entry = entries[service.id] || { quantity: 0 }
+                  const quantity = entry.quantity || 0
+                  const customPrice = entry.customPrice || 0
                   const total = calculateTaskTotal(
                     service.id,
                     quantity,
                     services,
-                    entry?.customPrice
+                    entry.customPrice
                   )
 
                   return (

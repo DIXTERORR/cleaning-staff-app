@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { useData } from "@/lib/data-context"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -57,8 +57,9 @@ function groupTasksByWorker(
 }
 
 export default function SummaryPage() {
-  const { workers, services, getTasksInDateRange } = useData()
+  const { workers, services, tasks, fetchTasksForDateRange } = useData()
   const [filters, setFilters] = useState<FilterState>(getDefaultFilters)
+  const [isLoading, setIsLoading] = useState(false)
 
   // Get date range from filters
   const dateRange = useMemo(
@@ -66,10 +67,20 @@ export default function SummaryPage() {
     [filters]
   )
 
-  // Get filtered tasks based on date range
+  // Fetch tasks when date range changes
+  useEffect(() => {
+    const loadTasks = async () => {
+      setIsLoading(true)
+      await fetchTasksForDateRange(dateRange.start, dateRange.end)
+      setIsLoading(false)
+    }
+    loadTasks()
+  }, [dateRange.start, dateRange.end, fetchTasksForDateRange])
+
+  // Get filtered tasks based on date range (from already fetched tasks)
   const filteredTasks = useMemo(
-    () => getTasksInDateRange(dateRange.start, dateRange.end),
-    [getTasksInDateRange, dateRange]
+    () => tasks.filter((t) => t.date >= dateRange.start && t.date <= dateRange.end),
+    [tasks, dateRange]
   )
 
   // Group tasks by worker with daily totals
@@ -142,7 +153,13 @@ export default function SummaryPage() {
         onFiltersChange={setFilters}
       />
 
-      {workers.length === 0 ? (
+      {isLoading ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <div className="text-muted-foreground">Chargement des données...</div>
+          </CardContent>
+        </Card>
+      ) : workers.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Users className="h-12 w-12 text-muted-foreground" />
@@ -221,10 +238,10 @@ function buildWorkerSummaryForExport(data: WorkerData, services: Service[]) {
   })
 
   data.dailyTotals.forEach(({ tasks }) => {
-    tasks.services.forEach((entry) => {
-      const existing = serviceAggregates.get(entry.serviceId)
+    Object.entries(tasks.entries).forEach(([serviceId, entry]) => {
+      const existing = serviceAggregates.get(serviceId)
       if (existing) {
-        const service = services.find((s) => s.id === entry.serviceId)
+        const service = services.find((s) => s.id === serviceId)
         const price = service?.isAutre && entry.customPrice !== undefined
           ? entry.customPrice
           : service?.defaultPrice || 0

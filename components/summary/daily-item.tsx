@@ -8,7 +8,10 @@ interface DailyItemProps {
 }
 
 export function DailyItem({ task, services }: DailyItemProps) {
-  const serviceEntries = task.services.filter((entry) => entry.quantity > 0)
+  // Get entries with quantity > 0
+  const serviceEntries = Object.entries(task.entries).filter(
+    ([, entry]) => entry.quantity > 0
+  )
 
   if (serviceEntries.length === 0) {
     return (
@@ -28,8 +31,8 @@ export function DailyItem({ task, services }: DailyItemProps) {
           </tr>
         </thead>
         <tbody>
-          {serviceEntries.map((entry) => {
-            const service = services.find((s) => s.id === entry.serviceId)
+          {serviceEntries.map(([serviceId, entry]) => {
+            const service = services.find((s) => s.id === serviceId)
             if (!service) return null
 
             const price = service.isAutre && entry.customPrice !== undefined
@@ -38,7 +41,7 @@ export function DailyItem({ task, services }: DailyItemProps) {
             const total = entry.quantity * price
 
             return (
-              <tr key={entry.serviceId} className="border-b border-border/50 last:border-0">
+              <tr key={serviceId} className="border-b border-border/50 last:border-0">
                 <td className="py-2 font-medium">{service.name}</td>
                 <td className="py-2 text-right">{entry.quantity}</td>
                 <td className="py-2 text-right">{price} DH</td>

@@ -1,149 +1,169 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, ReactNode } from "react"
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react"
 import type { Worker, Service, DailyTask } from "./types"
-
-// Default services based on the requirements
-const defaultServices: Service[] = [
-  { id: "1", name: "Chambre D", defaultPrice: 50 },
-  { id: "2", name: "Chambre M", defaultPrice: 45 },
-  { id: "3", name: "Chambre C", defaultPrice: 40 },
-  { id: "4", name: "Reception", defaultPrice: 60 },
-  { id: "5", name: "Couloir", defaultPrice: 30 },
-  { id: "autre", name: "Autre", defaultPrice: 0, isAutre: true },
-]
 
 interface DataContextType {
   // Workers
   workers: Worker[]
-  addWorker: (name: string) => void
-  updateWorker: (id: string, name: string) => void
-  deleteWorker: (id: string) => void
+  addWorker: (name: string) => Promise<void>
+  updateWorker: (id: string, name: string) => Promise<void>
+  deleteWorker: (id: string) => Promise<void>
 
   // Services
   services: Service[]
-  addService: (name: string, defaultPrice: number) => void
-  updateService: (id: string, name: string, defaultPrice: number) => void
-  deleteService: (id: string) => void
+  addService: (name: string, defaultPrice: number, isAutre?: boolean) => Promise<void>
+  updateService: (id: string, name: string, defaultPrice: number, isAutre?: boolean) => Promise<void>
+  deleteService: (id: string) => Promise<void>
 
   // Daily Tasks
   tasks: DailyTask[]
-  saveDailyTask: (task: DailyTask) => void
+  saveDailyTask: (task: Omit<DailyTask, "id"> & { id?: string }) => Promise<void>
   getDailyTask: (date: string, workerId: string) => DailyTask | undefined
   getTasksForMonth: (year: number, month: number) => DailyTask[]
   getTasksInDateRange: (startDate: string, endDate: string) => DailyTask[]
+  fetchTasksForDateRange: (startDate: string, endDate: string) => Promise<void>
+  fetchTaskForDateAndWorker: (date: string, workerId: string) => Promise<DailyTask | null>
+
+  // Loading state
+  isLoading: boolean
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined)
-
-// LocalStorage keys
-const WORKERS_KEY = "cleaning-app-workers"
-const SERVICES_KEY = "cleaning-app-services"
-const TASKS_KEY = "cleaning-app-tasks"
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const [workers, setWorkers] = useState<Worker[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [tasks, setTasks] = useState<DailyTask[]>([])
-  const [isLoaded, setIsLoaded] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
 
-  // Load data from localStorage on mount
+  // Fetch initial data (workers and services)
   useEffect(() => {
-    const savedWorkers = localStorage.getItem(WORKERS_KEY)
-    const savedServices = localStorage.getItem(SERVICES_KEY)
-    const savedTasks = localStorage.getItem(TASKS_KEY)
+    const fetchData = async () => {
+      setIsLoading(true)
+      try {
+        const [workersRes, servicesRes] = await Promise.all([
+          fetch("/api/workers"),
+          fetch("/api/services"),
+        ])
 
-    setWorkers(savedWorkers ? JSON.parse(savedWorkers) : [])
-    setServices(savedServices ? JSON.parse(savedServices) : defaultServices)
-    setTasks(savedTasks ? JSON.parse(savedTasks) : [])
-    setIsLoaded(true)
+        if (workersRes.ok) {
+          const workersData = await workersRes.json()
+          setWorkers(workersData)
+        }
+
+        if (servicesRes.ok) {
+          const servicesData = await servicesRes.json()
+          setServices(servicesData)
+        }
+      } catch (error) {
+        console.error("Failed to fetch initial data:", error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    fetchData()
   }, [])
 
-  // Save workers to localStorage
-  useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(WORKERS_KEY, JSON.stringify(workers))
-    }
-  }, [workers, isLoaded])
-
-  // Save services to localStorage
-  useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(SERVICES_KEY, JSON.stringify(services))
-    }
-  }, [services, isLoaded])
-
-  // Save tasks to localStorage
-  useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(TASKS_KEY, JSON.stringify(tasks))
-    }
-  }, [tasks, isLoaded])
-
   // Workers CRUD
-  const addWorker = (name: string) => {
-    const newWorker: Worker = {
-      id: crypto.randomUUID(),
-      name,
+  const addWorker = async (name: string) => {
+    const res = await fetch("/api/workers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    })
+    if (res.ok) {
+      const newWorker = await res.json()
+      setWorkers((prev) => [...prev, newWorker])
     }
-    setWorkers((prev) => [...prev, newWorker])
   }
 
-  const updateWorker = (id: string, name: string) => {
-    setWorkers((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, name } : w))
-    )
+  const updateWorker = async (id: string, name: string) => {
+    const res = await fetch("/api/workers", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, name }),
+    })
+    if (res.ok) {
+      setWorkers((prev) => prev.map((w) => (w.id === id ? { ...w, name } : w)))
+    }
   }
 
-  const deleteWorker = (id: string) => {
-    setWorkers((prev) => prev.filter((w) => w.id !== id))
+  const deleteWorker = async (id: string) => {
+    const res = await fetch(`/api/workers?id=${id}`, { method: "DELETE" })
+    if (res.ok) {
+      setWorkers((prev) => prev.filter((w) => w.id !== id))
+    }
   }
 
   // Services CRUD
-  const addService = (name: string, defaultPrice: number) => {
-    const newService: Service = {
-      id: crypto.randomUUID(),
-      name,
-      defaultPrice,
-    }
-    // Insert before "Autre" service
-    setServices((prev) => {
-      const autreIndex = prev.findIndex((s) => s.isAutre)
-      if (autreIndex === -1) {
-        return [...prev, newService]
-      }
-      const newServices = [...prev]
-      newServices.splice(autreIndex, 0, newService)
-      return newServices
+  const addService = async (name: string, defaultPrice: number, isAutre = false) => {
+    const res = await fetch("/api/services", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, defaultPrice, isAutre }),
     })
+    if (res.ok) {
+      const newService = await res.json()
+      // Insert before "Autre" service if it exists
+      setServices((prev) => {
+        const autreIndex = prev.findIndex((s) => s.isAutre)
+        if (autreIndex === -1) {
+          return [...prev, newService]
+        }
+        const newServices = [...prev]
+        newServices.splice(autreIndex, 0, newService)
+        return newServices
+      })
+    }
   }
 
-  const updateService = (id: string, name: string, defaultPrice: number) => {
-    setServices((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, name, defaultPrice } : s))
-    )
+  const updateService = async (id: string, name: string, defaultPrice: number, isAutre = false) => {
+    const res = await fetch("/api/services", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, name, defaultPrice, isAutre }),
+    })
+    if (res.ok) {
+      setServices((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, name, defaultPrice, isAutre } : s))
+      )
+    }
   }
 
-  const deleteService = (id: string) => {
+  const deleteService = async (id: string) => {
     // Prevent deleting "Autre" service
     const service = services.find((s) => s.id === id)
     if (service?.isAutre) return
-    setServices((prev) => prev.filter((s) => s.id !== id))
+
+    const res = await fetch(`/api/services?id=${id}`, { method: "DELETE" })
+    if (res.ok) {
+      setServices((prev) => prev.filter((s) => s.id !== id))
+    }
   }
 
   // Tasks operations
-  const saveDailyTask = (task: DailyTask) => {
-    setTasks((prev) => {
-      const existingIndex = prev.findIndex(
-        (t) => t.date === task.date && t.workerId === task.workerId
-      )
-      if (existingIndex !== -1) {
-        const updated = [...prev]
-        updated[existingIndex] = task
-        return updated
-      }
-      return [...prev, task]
+  const saveDailyTask = async (task: Omit<DailyTask, "id"> & { id?: string }) => {
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(task),
     })
+    if (res.ok) {
+      const savedTask = await res.json()
+      setTasks((prev) => {
+        const existingIndex = prev.findIndex(
+          (t) => t.date === task.date && t.workerId === task.workerId
+        )
+        if (existingIndex >= 0) {
+          const updated = [...prev]
+          updated[existingIndex] = savedTask
+          return updated
+        }
+        return [...prev, savedTask]
+      })
+    }
   }
 
   const getDailyTask = (date: string, workerId: string) => {
@@ -160,10 +180,42 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return tasks.filter((t) => t.date >= startDate && t.date <= endDate)
   }
 
-  if (!isLoaded) {
+  const fetchTasksForDateRange = useCallback(async (startDate: string, endDate: string) => {
+    const res = await fetch(`/api/tasks?startDate=${startDate}&endDate=${endDate}`)
+    if (res.ok) {
+      const fetchedTasks = await res.json()
+      setTasks(fetchedTasks)
+    }
+  }, [])
+
+  const fetchTaskForDateAndWorker = useCallback(async (date: string, workerId: string): Promise<DailyTask | null> => {
+    const res = await fetch(`/api/tasks?date=${date}&workerId=${workerId}`)
+    if (res.ok) {
+      const fetchedTasks = await res.json()
+      if (fetchedTasks.length > 0) {
+        const task = fetchedTasks[0]
+        // Update local state
+        setTasks((prev) => {
+          const existingIndex = prev.findIndex(
+            (t) => t.date === date && t.workerId === workerId
+          )
+          if (existingIndex >= 0) {
+            const updated = [...prev]
+            updated[existingIndex] = task
+            return updated
+          }
+          return [...prev, task]
+        })
+        return task
+      }
+    }
+    return null
+  }, [])
+
+  if (isLoading) {
     return (
       <div className="flex h-screen items-center justify-center">
-        <div className="text-muted-foreground">Loading...</div>
+        <div className="text-muted-foreground">Chargement...</div>
       </div>
     )
   }
@@ -184,6 +236,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         getDailyTask,
         getTasksForMonth,
         getTasksInDateRange,
+        fetchTasksForDateRange,
+        fetchTaskForDateAndWorker,
+        isLoading,
       }}
     >
       {children}
