@@ -4,123 +4,143 @@ import { useState, useMemo } from "react"
 import { useData } from "@/lib/data-context"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { calculateAllWorkersSummaries } from "@/lib/calculations"
+import { Card, CardContent } from "@/components/ui/card"
+import { Filters, getDefaultFilters, getDateRangeFromFilters, type FilterState } from "@/components/summary/filters"
+import { WorkerSummary } from "@/components/summary/worker-summary"
+import { calculateDailyTotal } from "@/lib/calculations"
 import { generateWorkerExcel, generateAllWorkersExcel } from "@/lib/excel-export"
-import { format } from "date-fns"
-import { fr } from "date-fns/locale"
 import { Download, FileSpreadsheet, Users } from "lucide-react"
+import type { DailyTask, Worker, Service } from "@/lib/types"
 
-// Generate list of months for the selector
-function getMonthOptions() {
-  const options = []
-  const now = new Date()
-  
-  // Current month and 11 previous months
-  for (let i = 0; i < 12; i++) {
-    const date = new Date(now.getFullYear(), now.getMonth() - i, 1)
-    options.push({
-      value: `${date.getFullYear()}-${date.getMonth()}`,
-      label: format(date, "MMMM yyyy", { locale: fr }),
-      year: date.getFullYear(),
-      month: date.getMonth(),
-    })
-  }
-  
-  return options
+interface DailyTotal {
+  date: string
+  total: number
+  tasks: DailyTask
+}
+
+interface WorkerData {
+  worker: Worker
+  dailyTotals: DailyTotal[]
+  grandTotal: number
+}
+
+// Group tasks by worker and calculate daily totals
+function groupTasksByWorker(
+  tasks: DailyTask[],
+  workers: Worker[],
+  services: Service[],
+  filterWorkerIds: string[]
+): WorkerData[] {
+  const workersToShow = filterWorkerIds.length > 0
+    ? workers.filter((w) => filterWorkerIds.includes(w.id))
+    : workers
+
+  return workersToShow.map((worker) => {
+    const workerTasks = tasks
+      .filter((t) => t.workerId === worker.id)
+      .sort((a, b) => a.date.localeCompare(b.date))
+
+    const dailyTotals: DailyTotal[] = workerTasks.map((task) => ({
+      date: task.date,
+      total: calculateDailyTotal(task, services),
+      tasks: task,
+    }))
+
+    const grandTotal = dailyTotals.reduce((sum, d) => sum + d.total, 0)
+
+    return {
+      worker,
+      dailyTotals,
+      grandTotal,
+    }
+  })
 }
 
 export default function SummaryPage() {
-  const { workers, services, getTasksForMonth } = useData()
-  const monthOptions = useMemo(() => getMonthOptions(), [])
-  const [selectedMonth, setSelectedMonth] = useState(monthOptions[0].value)
+  const { workers, services, getTasksInDateRange } = useData()
+  const [filters, setFilters] = useState<FilterState>(getDefaultFilters)
 
-  // Parse selected month
-  const [year, month] = useMemo(() => {
-    const [y, m] = selectedMonth.split("-").map(Number)
-    return [y, m]
-  }, [selectedMonth])
-
-  // Get tasks for the selected month
-  const monthTasks = useMemo(
-    () => getTasksForMonth(year, month),
-    [getTasksForMonth, year, month]
+  // Get date range from filters
+  const dateRange = useMemo(
+    () => getDateRangeFromFilters(filters),
+    [filters]
   )
 
-  // Calculate summaries for all workers
-  const summaries = useMemo(
-    () => calculateAllWorkersSummaries(workers, monthTasks, services),
-    [workers, monthTasks, services]
+  // Get filtered tasks based on date range
+  const filteredTasks = useMemo(
+    () => getTasksInDateRange(dateRange.start, dateRange.end),
+    [getTasksInDateRange, dateRange]
   )
 
-  // Calculate grand total across all workers
+  // Group tasks by worker with daily totals
+  const workerData = useMemo(
+    () => groupTasksByWorker(filteredTasks, workers, services, filters.workerIds),
+    [filteredTasks, workers, services, filters.workerIds]
+  )
+
+  // Calculate grand total across all displayed workers
   const grandTotal = useMemo(
-    () => summaries.reduce((sum, s) => sum + s.grandTotal, 0),
-    [summaries]
+    () => workerData.reduce((sum, wd) => sum + wd.grandTotal, 0),
+    [workerData]
   )
+
+  // Check if there's any data to display
+  const hasData = workerData.some((wd) => wd.grandTotal > 0)
 
   const handleExportSingle = (workerId: string) => {
-    const summary = summaries.find((s) => s.workerId === workerId)
-    if (summary) {
-      generateWorkerExcel(summary, year, month)
-    }
+    const data = workerData.find((wd) => wd.worker.id === workerId)
+    if (!data) return
+
+    // Build worker summary for export
+    const summary = buildWorkerSummaryForExport(data, services)
+    const [year, month] = [filters.year, filters.month ?? 0]
+    generateWorkerExcel(summary, year, month)
   }
 
   const handleExportAll = () => {
-    if (summaries.length > 0) {
-      generateAllWorkersExcel(summaries, year, month)
-    }
+    if (!hasData) return
+
+    const summaries = workerData
+      .filter((wd) => wd.grandTotal > 0)
+      .map((data) => buildWorkerSummaryForExport(data, services))
+
+    const [year, month] = [filters.year, filters.month ?? 0]
+    generateAllWorkersExcel(summaries, year, month)
   }
 
-  const selectedMonthLabel = monthOptions.find(
-    (o) => o.value === selectedMonth
-  )?.label
+  // Build period label for display
+  const periodLabel = useMemo(() => {
+    if (filters.startDate && filters.endDate) {
+      return `${filters.startDate} au ${filters.endDate}`
+    }
+    if (filters.month !== null) {
+      const months = [
+        "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+        "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"
+      ]
+      return `${months[filters.month]} ${filters.year}`
+    }
+    return `Année ${filters.year}`
+  }, [filters])
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Résumé Mensuel"
-        description="Voir le résumé des tâches par mois et exporter les factures"
+        description="Voir le résumé des tâches par période et exporter les factures"
       >
-        <Button
-          onClick={handleExportAll}
-          disabled={summaries.length === 0 || grandTotal === 0}
-        >
+        <Button onClick={handleExportAll} disabled={!hasData}>
           <Download className="mr-2 h-4 w-4" />
           Exporter tout
         </Button>
       </PageHeader>
 
-      {/* Month Selector */}
-      <div className="flex items-center gap-4">
-        <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-          <SelectTrigger className="w-[240px]">
-            <SelectValue placeholder="Sélectionner un mois" />
-          </SelectTrigger>
-          <SelectContent>
-            {monthOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {/* Filters */}
+      <Filters
+        workers={workers}
+        filters={filters}
+        onFiltersChange={setFilters}
+      />
 
       {workers.length === 0 ? (
         <Card>
@@ -134,7 +154,7 @@ export default function SummaryPage() {
             </p>
           </CardContent>
         </Card>
-      ) : summaries.every((s) => s.grandTotal === 0) ? (
+      ) : !hasData ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <FileSpreadsheet className="h-12 w-12 text-muted-foreground" />
@@ -142,80 +162,37 @@ export default function SummaryPage() {
               Aucune donnée
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Aucune tâche enregistrée pour {selectedMonthLabel}
+              Aucune tâche enregistrée pour la période sélectionnée
             </p>
           </CardContent>
         </Card>
       ) : (
         <>
-          {/* Worker Summaries */}
+          {/* Worker Summaries with Daily Breakdown */}
           <div className="grid gap-6">
-            {summaries.map((summary) => {
-              // Only show workers with data
-              if (summary.grandTotal === 0) return null
-
-              return (
-                <Card key={summary.workerId}>
-                  <CardHeader className="flex flex-row items-center justify-between space-y-0">
-                    <CardTitle className="text-xl">{summary.workerName}</CardTitle>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleExportSingle(summary.workerId)}
-                    >
-                      <Download className="mr-2 h-4 w-4" />
-                      Exporter Excel
-                    </Button>
-                  </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Service</TableHead>
-                          <TableHead className="text-right">Quantité</TableHead>
-                          <TableHead className="text-right">Prix unitaire</TableHead>
-                          <TableHead className="text-right">Total</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {summary.services
-                          .filter((s) => s.totalQuantity > 0)
-                          .map((service) => (
-                            <TableRow key={service.serviceId}>
-                              <TableCell className="font-medium">
-                                {service.serviceName}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {service.totalQuantity}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {service.pricePerUnit} DH
-                              </TableCell>
-                              <TableCell className="text-right font-medium">
-                                {service.total} DH
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        <TableRow className="bg-muted/50 font-bold">
-                          <TableCell colSpan={3}>Total</TableCell>
-                          <TableCell className="text-right">
-                            {summary.grandTotal} DH
-                          </TableCell>
-                        </TableRow>
-                      </TableBody>
-                    </Table>
-                  </CardContent>
-                </Card>
-              )
-            })}
+            {workerData.map((data) => (
+              <WorkerSummary
+                key={data.worker.id}
+                workerId={data.worker.id}
+                workerName={data.worker.name}
+                dailyTotals={data.dailyTotals}
+                grandTotal={data.grandTotal}
+                services={services}
+                onExport={() => handleExportSingle(data.worker.id)}
+              />
+            ))}
           </div>
 
           {/* Grand Total */}
           <Card className="bg-primary text-primary-foreground">
             <CardContent className="flex items-center justify-between py-6">
               <div>
-                <p className="text-sm opacity-80">Total pour {selectedMonthLabel}</p>
-                <p className="text-lg font-medium">Tous les travailleurs</p>
+                <p className="text-sm opacity-80">Total pour {periodLabel}</p>
+                <p className="text-lg font-medium">
+                  {filters.workerIds.length > 0
+                    ? `${filters.workerIds.length} travailleur${filters.workerIds.length !== 1 ? "s" : ""} sélectionné${filters.workerIds.length !== 1 ? "s" : ""}`
+                    : "Tous les travailleurs"}
+                </p>
               </div>
               <span className="text-3xl font-bold">{grandTotal} DH</span>
             </CardContent>
@@ -224,4 +201,71 @@ export default function SummaryPage() {
       )}
     </div>
   )
+}
+
+// Helper function to build worker summary in the format expected by Excel export
+function buildWorkerSummaryForExport(data: WorkerData, services: Service[]) {
+  // Aggregate services data from daily tasks
+  const serviceAggregates = new Map<
+    string,
+    { quantity: number; totalAmount: number; customPriceSum: number; customPriceCount: number }
+  >()
+
+  services.forEach((service) => {
+    serviceAggregates.set(service.id, {
+      quantity: 0,
+      totalAmount: 0,
+      customPriceSum: 0,
+      customPriceCount: 0,
+    })
+  })
+
+  data.dailyTotals.forEach(({ tasks }) => {
+    tasks.services.forEach((entry) => {
+      const existing = serviceAggregates.get(entry.serviceId)
+      if (existing) {
+        const service = services.find((s) => s.id === entry.serviceId)
+        const price = service?.isAutre && entry.customPrice !== undefined
+          ? entry.customPrice
+          : service?.defaultPrice || 0
+
+        existing.quantity += entry.quantity
+        existing.totalAmount += entry.quantity * price
+
+        if (service?.isAutre && entry.customPrice !== undefined && entry.quantity > 0) {
+          existing.customPriceSum += entry.customPrice
+          existing.customPriceCount += 1
+        }
+      }
+    })
+  })
+
+  const serviceSummaries = services.map((service) => {
+    const aggregate = serviceAggregates.get(service.id) || {
+      quantity: 0,
+      totalAmount: 0,
+      customPriceSum: 0,
+      customPriceCount: 0,
+    }
+
+    let pricePerUnit = service.defaultPrice
+    if (service.isAutre && aggregate.customPriceCount > 0) {
+      pricePerUnit = Math.round(aggregate.customPriceSum / aggregate.customPriceCount)
+    }
+
+    return {
+      serviceId: service.id,
+      serviceName: service.name,
+      totalQuantity: aggregate.quantity,
+      pricePerUnit,
+      total: aggregate.totalAmount,
+    }
+  })
+
+  return {
+    workerId: data.worker.id,
+    workerName: data.worker.name,
+    services: serviceSummaries,
+    grandTotal: data.grandTotal,
+  }
 }

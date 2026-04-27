@@ -31,6 +31,7 @@ interface DataContextType {
   saveDailyTask: (task: DailyTask) => void
   getDailyTask: (date: string, workerId: string) => DailyTask | undefined
   getTasksForMonth: (year: number, month: number) => DailyTask[]
+  getTasksInDateRange: (startDate: string, endDate: string) => DailyTask[]
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined)
@@ -155,6 +156,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return tasks.filter((t) => t.date >= startDate && t.date <= endDate)
   }
 
+  const getTasksInDateRange = (startDate: string, endDate: string) => {
+    return tasks.filter((t) => t.date >= startDate && t.date <= endDate)
+  }
+
   if (!isLoaded) {
     return (
       <div className="flex h-screen items-center justify-center">
@@ -178,6 +183,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         saveDailyTask,
         getDailyTask,
         getTasksForMonth,
+        getTasksInDateRange,
       }}
     >
       {children}
